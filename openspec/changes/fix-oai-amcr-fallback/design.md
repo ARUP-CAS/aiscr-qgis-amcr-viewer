@@ -59,7 +59,8 @@
    `.//amcr:heslo` from the record.
 3. **Unknown entity or missing key fields → skip the record** and count it.
    If a set yields no rows, `download_heslare` already keeps the old rows
-   and warns. Log once per set, not per record, how many records were read
+   and warns. Records whose header has `status="deleted"` carry no
+   metadata. They are skipped without being counted, as before. Log once per set, not per record, how many records were read
    in the `amcr` format, so the fault is visible in the QGIS log.
 4. **Contract test:** for each record, `oai_dc:dc` + `dc:identifier` → DC.
    Otherwise an `amcr:amcr` child with the mapped key fields → AMCR.

@@ -645,6 +645,106 @@ def upozorneni_obnovy():
         dialog._REMEMBERED_STATE.clear()
 
 
+_OAI_HEAD = (
+    '<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><ListRecords>'
+)
+_OAI_TAIL = '</ListRecords></OAI-PMH>'
+_AMCR_NS = 'xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/"'
+
+
+def _dc_record(identifier, *titles):
+    tituly = "".join(f"<dc:title>{t}</dc:title>" for t in titles)
+    return (
+        "<record><header><identifier>x</identifier></header><metadata>"
+        '<oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/'
+        'oai_dc/" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        f"<dc:identifier>{identifier}</dc:identifier>{tituly}"
+        "</oai_dc:dc></metadata></record>"
+    )
+
+
+def _amcr_record(entity, **fields):
+    obsah = "".join(f"<amcr:{k}>{v}</amcr:{k}>" for k, v in fields.items())
+    return (
+        "<record><header><identifier>x</identifier></header><metadata>"
+        f"<amcr:amcr {_AMCR_NS}><amcr:{entity}>{obsah}</amcr:{entity}>"
+        "</amcr:amcr></metadata></record>"
+    )
+
+
+def _deleted_record():
+    return ('<record><header status="deleted"><identifier>x</identifier>'
+            '</header></record>')
+
+
+def _fetch_offline(codelists, internal_name, *records):
+    """fetch_set against one canned OAI page – no request leaves."""
+    class Odpoved:
+        content = (_OAI_HEAD + "".join(records) + _OAI_TAIL).encode("utf-8")
+
+        def raise_for_status(self):
+            pass
+
+    puvodni = codelists.requests.get
+    codelists.requests.get = lambda *a, **k: Odpoved()
+    try:
+        data = codelists.fetch_set(codelists.BASE_URL_AMCR, internal_name,
+                                   "set")
+    finally:
+        codelists.requests.get = puvodni
+    return [(d["Kód"], d["Název"]) for d in data]
+
+
+def ciselniky_oai():
+    """
+    fetch_set reads oai_dc and – the server fault of #89 / #96 – the
+    native oai_amcr payload, with the same values for both.
+    """
+    c = amcr_viewer.amcr_codelists
+    pripady = [
+        ("obdobi", [_dc_record("HES-000277", "AMČR - obdobi",
+                               "rané středohradištní období")],
+         [("HES-000277", "rané středohradištní období")]),
+        ("obdobi", [_amcr_record("heslo", ident_cely="HES-000277",
+                                 nazev_heslare="obdobi",
+                                 heslo="rané středohradištní období",
+                                 zkratka="rs.3.ra")],
+         [("HES-000277", "rané středohradištní období")]),
+        ("pristupnost", [_dc_record("HES-000868", "archivář", "D")],
+         [("D", "archivář")]),
+        ("pristupnost", [_amcr_record("heslo", ident_cely="HES-000868",
+                                      heslo="archivář", zkratka="D"),
+                         _amcr_record("heslo", ident_cely="HES-000869",
+                                      heslo="bez zkratky"),
+                         _amcr_record("heslo", ident_cely="HES-000870",
+                                      heslo="dlouhá", zkratka="AB")],
+         [("D", "archivář")]),
+        ("kraj", [_amcr_record("ruian_kraj", kod="ruian-27",
+                               nazev="Středočeský kraj")],
+         [("ruian-27", "Středočeský kraj")]),
+        ("okres", [_amcr_record("ruian_okres", kod="ruian-3713",
+                                nazev="Znojmo", spz="ZN")],
+         [("Znojmo", "Znojmo")]),
+        ("katastr", [_amcr_record("ruian_katastr", kod="ruian-751910",
+                                  nazev="Soběšice")],
+         [("Soběšice", "Soběšice")]),
+        ("organizace", [_amcr_record("organizace", ident_cely="ORG-000128",
+                                     nazev="Galerie a muzeum Vysočiny",
+                                     nazev_zkraceny="GMV")],
+         [("ORG-000128", "Galerie a muzeum Vysočiny")]),
+        ("obdobi", [_amcr_record("projekt", ident_cely="X", nazev="Y"),
+                    _amcr_record("heslo", ident_cely="HES-1"),
+                    _deleted_record(),
+                    "<record><header><identifier>x</identifier></header>"
+                    "<metadata><jine/></metadata></record>"],
+         []),
+    ]
+    for interni, zaznamy, ocekavano in pripady:
+        vysledek = _fetch_offline(c, interni, *zaznamy)
+        assert vysledek == ocekavano, (interni, vysledek, ocekavano)
+    return f"{len(pripady)} případů oai_dc / oai_amcr"
+
+
 zkouska("scoped enumy", enumy)
 zkouska("UpdateCodelistsTask", uloha)
 zkouska("filtrační dialogy", dialogy)
@@ -658,6 +758,7 @@ zkouska("upozornění obnovy", upozorneni_obnovy)
 zkouska("stav přihlášení", prihlasovaci_stav)
 zkouska("odhlášení", odhlaseni)
 zkouska("váha komponent", vaha_komponent)
+zkouska("číselníky z OAI", ciselniky_oai)
 
 qgs.exitQgis()
 
