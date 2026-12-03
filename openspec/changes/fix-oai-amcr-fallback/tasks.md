@@ -42,6 +42,9 @@
 - [x] 3.2 Run the full local check set from `AGENTS.md` (check_sources,
   bandit, detect-secrets `--all-files`, flake8 `--isolated`, ruff,
   pyqgis4-checker log empty, smoke test ltr + stable); verify all clean
-- [ ] 3.3 Manual test in QGIS: refresh the codelists; verify there is no
+- [x] 3.3 Manual test in QGIS: refresh the codelists; verify there is no
   warning about sets that failed to download, the log reports the AMCR
   format, and the filters in the dialog offer the same values as before
+  (done 2026-12-03 in QGIS 3.44.16 and 4.2.3 with the ZIP from PR #97:
+  all 17 OAI sets in AMCR format, no warning; the downloaded rows match
+  `heslar.csv` exactly, see 1.3)
