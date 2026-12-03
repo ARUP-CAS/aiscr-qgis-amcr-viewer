@@ -8,7 +8,7 @@ name=AMČR Viewer
 qgisMinimumVersion=3.44.0
 qgisMaximumVersion=4.99.0
 description=Viewing and downloading the AMČR data.
-version=2.2.0
+version=2.2.1
 author=David Spáčil
 email=spacil@arub.cz
 
@@ -23,7 +23,9 @@ repository=https://github.com/ARUP-CAS/aiscr-qgis-amcr-viewer
 hasProcessingProvider=no
 # Uncomment the following line and add your changelog:
 changelog=
-  Plný seznam změn v češtině je dostupný zde: https://github.com/ARUP-CAS/aiscr-qgis-amcr-viewer/releases/tag/v2.2.0
+  Plný seznam změn v češtině je dostupný zde: https://github.com/ARUP-CAS/aiscr-qgis-amcr-viewer/releases/tag/v2.2.1
+  v2.2.1 (2026-12-03)
+   * Codelist update works again when the AMCR OAI server answers oai_dc requests with the native oai_amcr format (issues #89, #96)
   v2.2.0 (2026-10-02)
    * Tables for Akce and Lokality contain a field with feature weight, when Komponenty rendering is enabled; the weights of one documentation unit sum to 1 also with period/area filters
    * The login state is verified before each download via /api/user/islogged; an expired session is renewed automatically

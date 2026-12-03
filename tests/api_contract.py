@@ -116,6 +116,17 @@ NS = {
     "oai": "http://www.openarchives.org/OAI/2.0/",
     "dc": "http://purl.org/dc/elements/1.1/",
     "oai_dc": "http://www.openarchives.org/OAI/2.0/oai_dc/",
+    "amcr": "https://api.aiscr.cz/schema/amcr/2.2/",
+}
+
+# oai_amcr entities the plugin can read a codelist item from, with the
+# (code, name) children it uses – mirrors _parse_amcr in amcr_codelists
+AMCR_ENTITIES = {
+    "heslo": (("ident_cely",), "heslo"),
+    "ruian_kraj": (("ident_cely", "kod"), "nazev"),
+    "ruian_okres": (("ident_cely", "kod"), "nazev"),
+    "ruian_katastr": (("ident_cely", "kod"), "nazev"),
+    "organizace": (("ident_cely", "kod"), "nazev"),
 }
 
 SESSION = requests.Session()
@@ -461,6 +472,37 @@ def check_facet_sets():
                    f"mixed shapes {sorted(shapes)}", url)
 
 
+def _has_text(entity, tag):
+    """True when a direct amcr:<tag> child has non-blank text."""
+    el = entity.find(f"amcr:{tag}", NS)
+    return el is not None and bool((el.text or "").strip())
+
+
+def _amcr_readable(amcr_el):
+    """True when amcr:amcr holds a known entity with its code and name."""
+    if amcr_el is None:
+        return False
+    for tag, (code_tags, name_tag) in AMCR_ENTITIES.items():
+        entity = amcr_el.find(f"amcr:{tag}", NS)
+        if entity is not None:
+            return (any(_has_text(entity, t) for t in code_tags)
+                    and _has_text(entity, name_tag))
+    return False
+
+
+def _record_shape(rec):
+    """'dc', 'amcr', 'deleted' or 'bad' for one oai:record."""
+    header = rec.find("oai:header", NS)
+    if header is not None and header.get("status") == "deleted":
+        return "deleted"
+    if (rec.find(".//oai_dc:dc", NS) is not None
+            and rec.find(".//dc:identifier", NS) is not None):
+        return "dc"
+    if _amcr_readable(rec.find(".//amcr:amcr", NS)):
+        return "amcr"
+    return "bad"
+
+
 def check_oai_sets():
     """Every OAI set in slovnicek: first page + resumptionToken paging."""
     url = OAI_URL
@@ -489,15 +531,14 @@ def check_oai_sets():
             record(f"oai {name}", "FAIL",
                    f"set {oai_set} returned no records", url)
             continue
-        # record shape: identifier, titles, dc payload
-        ok_shape = all(
-            r.find(".//oai_dc:dc", NS) is not None
-            and r.find(".//dc:identifier", NS) is not None
-            for r in records
-        )
-        if not ok_shape:
+        # record shape: oai_dc payload with an identifier, or – the server
+        # fault of #89 / #96 – a readable oai_amcr payload on an oai_dc
+        # request, which the plugin tolerates
+        shapes = {_record_shape(r) for r in records}
+        if "bad" in shapes:
             record(f"oai {name}", "FAIL",
-                   "record missing oai_dc:dc or dc:identifier", url)
+                   "record in neither readable format (oai_dc:dc with "
+                   "dc:identifier, or amcr:amcr with code and name)", url)
             continue
         token = root.find(".//oai:resumptionToken", NS)
         token_ok = True
@@ -526,7 +567,12 @@ def check_oai_sets():
             desc = f"{len(records)} records"
             if token is not None and token.text:
                 desc += ", token page followed"
-            record(f"oai {name}", "OK", desc, url)
+            if "amcr" in shapes:
+                record(f"oai {name}", "DRIFT",
+                       "server returns oai_amcr on oai_dc – the plugin "
+                       f"reads it ({desc})", url)
+            else:
+                record(f"oai {name}", "OK", desc, url)
         else:
             record(f"oai {name}", "FAIL",
                    "resumptionToken page returned no records", url)
