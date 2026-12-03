@@ -39,8 +39,14 @@ slovnicek = {
 NS = {
     'oai': 'http://www.openarchives.org/OAI/2.0/',
     'dc': 'http://purl.org/dc/elements/1.1/',
-    'oai_dc': 'http://www.openarchives.org/OAI/2.0/oai_dc/'
+    'oai_dc': 'http://www.openarchives.org/OAI/2.0/oai_dc/',
+    'amcr': 'https://api.aiscr.cz/schema/amcr/2.2/',
 }
+
+# Entities of the native oai_amcr format that hold a codelist item
+_AMCR_ENTITIES = ('heslo', 'ruian_kraj', 'ruian_okres', 'ruian_katastr',
+                  'organizace')
+_AMCR_PREFIX = '{' + NS['amcr'] + '}'
 
 
 def ensure_codelists_dir():
@@ -119,8 +125,106 @@ def _facet_name(item):
     return None
 
 
+def _is_access_code(text):
+    """True for a one-letter access level code such as "A" or "D"."""
+    return bool(text) and len(text) == 1 and text.isalpha()
+
+
+def _parse_dc(metadata):
+    """
+    Reads one codelist item from an oai_dc:dc element.
+
+    Returns (code, name, access_code) or None when metadata is None.
+    access_code is the one-letter title used by the pristupnost set.
+    """
+    if metadata is None:
+        return None
+    identifier_el = metadata.find('dc:identifier', NS)
+    kod = identifier_el.text if identifier_el is not None else ""
+
+    # Title – filter out system labels "AMČR - ..."
+    titles = metadata.findall('dc:title', NS)
+    nazev = ""
+    for t in titles:
+        if (
+            t.text
+            and not t.text.startswith("AMČR -")
+            and not t.text.startswith(" AMČR -")
+        ):
+            nazev = t.text
+            break
+    # If no title passed the filter, fall back to the first available one
+    if not nazev and titles:
+        nazev = titles[0].text
+
+    zkratka = next(
+        (t.text for t in titles if _is_access_code(t.text)), None)
+    return kod, nazev, zkratka
+
+
+def _amcr_text(entity, tag):
+    """Stripped text of a direct amcr:<tag> child, or None."""
+    el = entity.find('amcr:' + tag, NS)
+    if el is None or not el.text or not el.text.strip():
+        return None
+    return el.text.strip()
+
+
+def _parse_amcr(amcr_el):
+    """
+    Reads one codelist item from an amcr:amcr element (oai_amcr format).
+
+    The AMČR OAI server has been seen answering metadataPrefix=oai_dc with
+    this format (issues #89, #96). Returns (code, name, access_code) with
+    the same values the oai_dc format gives, or None when the entity is
+    unknown or lacks its code or name.
+
+    Lookups are direct children of the entity on purpose: amcr:heslo is
+    both the entity and the child holding its name.
+    """
+    if amcr_el is None:
+        return None
+    entity = next(
+        (child for child in amcr_el
+         if child.tag.startswith(_AMCR_PREFIX)
+         and child.tag[len(_AMCR_PREFIX):] in _AMCR_ENTITIES),
+        None)
+    if entity is None:
+        return None
+    if entity.tag == _AMCR_PREFIX + 'heslo':
+        kod = _amcr_text(entity, 'ident_cely')
+        nazev = _amcr_text(entity, 'heslo')
+        zkratka = _amcr_text(entity, 'zkratka')
+        if not _is_access_code(zkratka):
+            zkratka = None
+    else:
+        kod = (_amcr_text(entity, 'ident_cely')
+               or _amcr_text(entity, 'kod'))
+        nazev = _amcr_text(entity, 'nazev')
+        zkratka = None
+    if not kod or not nazev:
+        return None
+    return kod, nazev, zkratka
+
+
+def _log_formats(api_set, amcr_count, skipped):
+    """Logs once per set when records did not come as oai_dc."""
+    if amcr_count:
+        QgsMessageLog.logMessage(
+            f"Set {api_set}: {amcr_count} záznamů přišlo ve formátu "
+            "oai_amcr místo oai_dc, čtu je z něj.",
+            "AMČR", Qgis.MessageLevel.Info)
+    if skipped:
+        QgsMessageLog.logMessage(
+            f"Set {api_set}: {skipped} záznamů v neznámém formátu "
+            "přeskočeno.",
+            "AMČR", Qgis.MessageLevel.Warning)
+
+
 def fetch_set(base_url, internal_name, api_set, task=None):
     dataset = []
+    amcr_count = 0
+    skipped = 0
     params_amcr = {
         "verb": "ListRecords",
         "metadataPrefix": "oai_dc",
@@ -148,58 +252,35 @@ def fetch_set(base_url, internal_name, api_set, task=None):
 
                 records = root.findall('.//oai:record', NS)
                 for rec in records:
-                    metadata = rec.find('.//oai_dc:dc', NS)
-                    if metadata is not None:
-                        # Code (identifier)
-                        identifier_el = metadata.find('dc:identifier', NS)
-                        kod = (
-                            identifier_el.text
-                            if identifier_el is not None
-                            else ""
-                        )
+                    header = rec.find('oai:header', NS)
+                    if (header is not None
+                            and header.get('status') == 'deleted'):
+                        continue  # deleted records carry no metadata
+                    parsed = _parse_dc(rec.find('.//oai_dc:dc', NS))
+                    if parsed is None:
+                        parsed = _parse_amcr(rec.find('.//amcr:amcr', NS))
+                        if parsed is None:
+                            skipped += 1
+                            continue
+                        amcr_count += 1
+                    kod, nazev, zkratka = parsed
 
-                        # Title – filter out system labels "AMČR - ..."
-                        titles = metadata.findall('dc:title', NS)
-                        nazev = ""
-                        for t in titles:
-                            if (
-                                t.text
-                                and not t.text.startswith("AMČR -")
-                                and not t.text.startswith(" AMČR -")
-                            ):
-                                nazev = t.text
-                                break
-                        # If no title passed the filter, fall back
-                        # to the first available one
-                        if not nazev and titles:
-                            nazev = titles[0].text
+                    if internal_name in ('okres', 'katastr'):
+                        kod = nazev
 
-                        specialni_pripady = ['okres', 'katastr']
+                    if internal_name == 'pristupnost':
+                        # Skip records without a valid one-letter code –
+                        # a None code would end up in the CSV and later
+                        # in the API filter as the string "None"
+                        kod = zkratka
+                        if not kod:
+                            continue
 
-                        if internal_name in specialni_pripady:
-                            kod = nazev
-
-                        if internal_name == 'pristupnost':
-                            kod = next(
-                                (
-                                    t.text for t in titles
-                                    if t.text
-                                    and len(t.text) == 1
-                                    and t.text.isalpha()
-                                ),
-                                None
-                            )
-                            # Skip records without a valid one-letter code –
-                            # a None code would end up in the CSV and later
-                            # in the API filter as the string "None"
-                            if not kod:
-                                continue
-
-                        dataset.append({
-                            'Název': nazev,
-                            'Kód': kod,
-                            'Kategorie': internal_name
-                        })
+                    dataset.append({
+                        'Název': nazev,
+                        'Kód': kod,
+                        'Kategorie': internal_name
+                    })
 
                 # Pagination
                 token = root.find('.//oai:resumptionToken', NS)
@@ -210,6 +291,7 @@ def fetch_set(base_url, internal_name, api_set, task=None):
                     }
                     time.sleep(0.5)
                 else:
+                    _log_formats(api_set, amcr_count, skipped)
                     break
 
             else:
